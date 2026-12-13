@@ -1,0 +1,39 @@
+GIACOMETI 3D — CONECTAR IMPRESSORAS NO WINDOWS
+
+O aplicativo fica online e funciona no computador ou celular.
+Este conector somente lê as máquinas na rede local e atualiza o painel.
+
+1. Extraia todos os arquivos deste ZIP para uma pasta.
+2. No aplicativo, entre em Impressoras > Configurar conexão automática > Gerar configuração privada.
+3. Coloque giacometi_config.json na pasta extraída, junto de CONECTAR.cmd.
+4. Abra CONECTAR.cmd e escolha 1 para configurar.
+
+O computador precisa de Python 3.10 ou superior.
+Se ainda não tiver, o programa informa o site oficial de instalação.
+Na primeira execução, o iniciador prepara o cliente MQTT nessa pasta.
+
+Para cada impressora, informe no seu computador:
+- IP exibido na máquina (ex.: 192.168.1.20).
+- Número de série.
+- Bambu Lab A1/A1 mini: código de acesso LAN.
+- Flashforge Creator 5: check code da conexão local.
+
+As máquinas e o computador precisam estar na mesma rede.
+Use os dados das próprias máquinas. Não digite dados fictícios.
+Confira as orientações do fabricante antes de alterar o modo LAN.
+Na Bambu, a configuração solicita aprovação do certificado da máquina.
+O código de acesso não é enviado antes dessa aprovação.
+
+O teste informa se houve conexão real e se chegaram leituras de status.
+Se o teste passar, o monitoramento começa. Mantenha a janela e o computador ligados.
+Nas próximas vezes, abra CONECTAR.cmd e escolha 2.
+Para encerrar, pressione Ctrl+C.
+
+Se o computador desligar, o aplicativo continua online; o status das impressoras deixa de atualizar.
+O conector não inicia, pausa, cancela nem limpa a mesa das impressoras.
+Uma impressão concluída ainda pode precisar de retirada da peça.
+A baixa de filamento é feita pela ação de iniciar produção na venda.
+
+O arquivo de configuração contém chaves privadas: mantenha-o apenas no seu computador.
+O ZIP público não contém chaves nem dados das suas máquinas.
+O adaptador Creator 5 depende de firmware e precisa ser conferido na máquina real.
