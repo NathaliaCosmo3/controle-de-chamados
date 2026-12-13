@@ -1,5 +1,7 @@
 # Giacometi 3D — Gestão
 
+Interface em preto e azul, com propostas em PDF branco e azul.
+
 Aplicativo privado para organizar uma operação de impressão 3D: estoque de rolos, consumo em gramas, cálculo de preço, propostas em PDF, vendas e pagamentos.
 
 ## Fluxo

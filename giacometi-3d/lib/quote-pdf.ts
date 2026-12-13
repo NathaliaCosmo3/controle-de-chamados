@@ -4,7 +4,7 @@ export async function quotePdf(q:Quote){
  const doc=await PDFDocument.create();doc.setTitle('Orçamento '+q.number+' - '+q.company.name);doc.setAuthor(q.company.name);doc.setLanguage('pt-BR');
  const regular=await doc.embedFont(StandardFonts.Helvetica);const bold=await doc.embedFont(StandardFonts.HelveticaBold);const allowed=new Set(regular.getCharacterSet());
  const safe=(v:string)=>Array.from(String(v).replace(/\t/g,' ').replace(/\r/g,'')).map(c=>c==='\n'||allowed.has(c.codePointAt(0)!)?c:'?').join('');
- const ink=rgb(.16,.19,.17),muted=rgb(.43,.47,.42),orange=rgb(.89,.39,.15),line=rgb(.88,.9,.86);
+ const ink=rgb(.16,.19,.17),muted=rgb(.43,.47,.42),orange=rgb(.15,.40,.80),line=rgb(.88,.9,.86);
  let page=doc.addPage([595.28,841.89]);let y=790;
  const draw=(v:string,x:number,at:number,size=10,strong=false,color=ink)=>page.drawText(safe(v),{x,y:at,size,font:strong?bold:regular,color});
  const right=(v:string,x:number,at:number,size=10,strong=false,color=ink)=>draw(v,x-(strong?bold:regular).widthOfTextAtSize(safe(v),size),at,size,strong,color);
