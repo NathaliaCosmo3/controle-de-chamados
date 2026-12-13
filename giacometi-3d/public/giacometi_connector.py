@@ -16,7 +16,9 @@ import ssl
 import threading
 import time
 from pathlib import Path
-from urllib.request import Request, urlopen, build_opener, ProxyHandler
+from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 
 
 def num(value):
@@ -80,6 +82,7 @@ class BambuMonitor:
         self.data = {}
         self.last_seen = 0
         self.connected = False
+        self.last_error = ''
         self.lock = threading.Lock()
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         context.check_hostname = False  # identidade vinculada ao certificado aprovado na configuração
@@ -100,7 +103,10 @@ class BambuMonitor:
     def on_connect(self, client, userdata, flags, reason, properties):
         if reason == 0:
             self.connected = True
+            self.last_error = ''
             client.subscribe('device/' + self.config['serial'] + '/report', qos=0)
+        else:
+            self.last_error = 'A impressora recusou a autenticação MQTT.'
 
     def on_disconnect(self, client, userdata, flags, reason, properties):
         self.connected = False
@@ -119,7 +125,7 @@ class BambuMonitor:
     def report(self):
         with self.lock:
             if not self.connected:
-                return blank_report(self.config, 'offline', 'Sem conexão MQTT')
+                return blank_report(self.config, 'offline', self.last_error or 'Sem conexão MQTT')
             if time.monotonic() - self.last_seen > 90:
                 return blank_report(self.config, 'unknown', 'Sem leitura recente')
             return {'printerId': self.config['id'], **normalize_bambu(self.data)}
@@ -154,55 +160,156 @@ def setup(config, path):
     print('Configure as impressoras no mesmo Wi-Fi/rede deste computador.')
     print('Pressione Enter no IP para manter a impressora sem configuração.')
     for printer in config.get('printers', []):
-        print('\n' + printer['name'])
-        host = input('IP da impressora [' + printer.get('host', '') + ']: ').strip() or printer.get('host', '')
-        if not host:
-            continue
-        printer['host'] = local_ip(host)
-        printer['serial'] = input('Número de série [' + printer.get('serial', '') + ']: ').strip() or printer.get('serial', '')
-        printer['access_code'] = getpass.getpass('Código de acesso LAN / Check code (Enter mantém): ').strip() or printer.get('access_code', '')
-        if not printer['serial'] or not printer['access_code']:
-            print('Dados incompletos; complete-os antes de iniciar.')
-            continue
-        if printer['kind'] == 'bambu':
-            if not printer.get('ca_file') or not (path.parent / printer['ca_file']).exists():
-                # Obtém somente o certificado, sem transmitir código de acesso.
-                context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-                context.check_hostname = False
-                context.verify_mode = ssl.CERT_NONE
-                with socket.create_connection((host, 8883), timeout=8) as sock:
-                    with context.wrap_socket(sock, server_hostname=host) as tls:
-                        cert = tls.getpeercert(binary_form=True)
-                fingerprint = hashlib.sha256(cert).hexdigest()
-                print('Certificado apresentado pela impressora, SHA256:\n' + fingerprint)
-                print('Confira que este IP pertence à sua impressora na sua rede de confiança.')
-                if input('Deseja confiar e fixar este certificado? Digite CONFIAR: ').strip() != 'CONFIAR':
-                    printer['ca_file'] = ''
-                    print('Certificado não autorizado. Impressora continuará sem conexão.')
-                    continue
-                folder = path.parent / 'certificados_giacometi'
-                folder.mkdir(exist_ok=True)
-                filename = hashlib.sha256(printer['id'].encode()).hexdigest()[:16] + '.pem'
-                certpath = folder / filename
-                certpath.write_text(ssl.DER_cert_to_PEM_cert(cert), encoding='ascii')
-                printer['ca_file'] = str(certpath.relative_to(path.parent))
-        save_config(path, config)
+        try:
+            print('\n' + printer['name'])
+            host = input('IP da impressora [' + printer.get('host', '') + ']: ').strip() or printer.get('host', '')
+            if not host:
+                continue
+            printer['host'] = local_ip(host)
+            printer['serial'] = input('Número de série [' + printer.get('serial', '') + ']: ').strip() or printer.get('serial', '')
+            printer['access_code'] = getpass.getpass('Código de acesso LAN / Check code (Enter mantém): ').strip() or printer.get('access_code', '')
+            if not printer['serial'] or not printer['access_code']:
+                print('Dados incompletos; complete-os antes de iniciar.')
+                continue
+            if printer['kind'] == 'bambu':
+                if not printer.get('ca_file') or not (path.parent / printer['ca_file']).exists():
+                    # Obtém somente o certificado, sem transmitir código de acesso.
+                    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                    context.check_hostname = False
+                    context.verify_mode = ssl.CERT_NONE
+                    with socket.create_connection((host, 8883), timeout=8) as sock:
+                        with context.wrap_socket(sock, server_hostname=host) as tls:
+                            cert = tls.getpeercert(binary_form=True)
+                    fingerprint = hashlib.sha256(cert).hexdigest()
+                    print('Certificado apresentado pela impressora, SHA256:\n' + fingerprint)
+                    print('Confira que este IP pertence à sua impressora na sua rede de confiança.')
+                    if input('Deseja confiar e fixar este certificado? Digite CONFIAR: ').strip() != 'CONFIAR':
+                        printer['ca_file'] = ''
+                        print('Certificado não autorizado. Impressora continuará sem conexão.')
+                        continue
+                    folder = path.parent / 'certificados_giacometi'
+                    folder.mkdir(exist_ok=True)
+                    filename = hashlib.sha256(printer['id'].encode()).hexdigest()[:16] + '.pem'
+                    certpath = folder / filename
+                    certpath.write_text(ssl.DER_cert_to_PEM_cert(cert), encoding='ascii')
+                    printer['ca_file'] = str(certpath.relative_to(path.parent))
+            save_config(path, config)
+        except Exception as error:
+            print(printer['name'] + ': ' + explain_error(error))
+        finally:
+            save_config(path, config)
     save_config(path, config)
     print('\nConfiguração salva. Execute novamente sem --setup para monitorar.')
 
 
-def run(config, base):
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, msg, headers, newurl):
+        return None
+
+
+def send_reports(config, reports):
     site = config.get('site_url', '').rstrip('/')
-    if not site.startswith('https://'):
-        raise ValueError('O endereço do painel precisa usar HTTPS.')
+    parsed = urlsplit(site)
+    if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password or parsed.path or parsed.query or parsed.fragment:
+        raise ValueError('Use o endereço HTTPS original do painel, sem caminhos adicionais.')
+    request = Request(site + '/api/bridge/report', data=json.dumps(reports).encode(),
+                      headers={'Content-Type': 'application/json',
+                               'OAI-Sites-Authorization': 'Bearer ' + config['site_token'],
+                               'X-Giacometi-Bridge': config['bridge_token']}, method='POST')
+    with build_opener(NoRedirect()).open(request, timeout=15) as response:
+        if response.status != 200:
+            raise ValueError('O painel não confirmou o recebimento.')
+        data = json.loads(response.read(10000))
+        if not isinstance(data, dict) or data.get('ok') is not True or data.get('count') != len(reports):
+            raise ValueError('O painel não confirmou uma leitura válida.')
+        return data
+
+
+def explain_error(error):
+    if isinstance(error, HTTPError):
+        if error.code in (301, 302, 303, 307, 308, 401, 403):
+            return 'O painel não autorizou o conector. Gere uma nova configuração privada no app.'
+        return 'O painel retornou HTTP ' + str(error.code) + '. Confira a configuração.'
+    if isinstance(error, ssl.SSLCertVerificationError):
+        return 'O certificado da Bambu não foi validado. Confira a máquina e refaça a configuração do certificado.'
+    if isinstance(error, FileNotFoundError):
+        return 'Arquivo de configuração ou certificado não encontrado.'
+    if isinstance(error, ModuleNotFoundError):
+        return 'Cliente MQTT ausente. Abra o arquivo CONECTAR.cmd para prepará-lo.'
+    if isinstance(error, (TimeoutError, socket.timeout)):
+        return 'A máquina não respondeu a tempo. Confira o IP e a rede Wi-Fi.'
+    if isinstance(error, ConnectionRefusedError):
+        return 'A máquina recusou a conexão. Confira o IP e se o acesso local está habilitado.'
+    if isinstance(error, URLError):
+        return 'Não foi possível alcançar o painel ou a impressora. Confira a rede e a internet.'
+    if isinstance(error, ValueError):
+        return str(error)[:250]
+    return 'Falha de conexão (' + type(error).__name__ + '). Revise o IP, os dados de acesso e o firmware.'
+
+
+def make_monitors(config, base):
     monitors = {}
-    printers = config.get('printers', [])
-    for p in printers:
+    for p in config.get('printers', []):
         if p.get('kind') == 'bambu' and all(p.get(k) for k in ('host', 'serial', 'access_code', 'ca_file')):
             try:
                 monitors[p['id']] = BambuMonitor(p, base)
             except Exception as error:
-                print(p['name'] + ': não foi possível iniciar (' + type(error).__name__ + ').')
+                print(p['name'] + ': ' + explain_error(error))
+    return monitors
+
+
+def test_connections(config, base):
+    print('TESTE REAL DE CONEXÃO — GIACOMETI 3D')
+    print('Nenhuma impressão será iniciada ou interrompida.')
+    try:
+        send_reports(config, [])
+        print('Painel online: acesso confirmado.')
+    except Exception as error:
+        print('Painel online: ' + explain_error(error))
+        return False
+    printers = config.get('printers', [])
+    monitors = make_monitors(config, base)
+    connected = 0
+    try:
+        deadline = time.monotonic() + 15
+        while monitors and time.monotonic() < deadline and any(not m.connected or m.report()['status'] == 'unknown' for m in monitors.values()):
+            time.sleep(.25)
+        for p in printers:
+            if not all(p.get(k) for k in ('host', 'serial', 'access_code')):
+                print(p['name'] + ': preencha IP, número de série e código de acesso.')
+                continue
+            if p.get('kind') == 'bambu':
+                monitor = monitors.get(p['id'])
+                if not monitor or not monitor.connected:
+                    print(p['name'] + ': sem conexão MQTT. Confira o modo local, código e certificado.')
+                    continue
+                connected += 1
+                report = monitor.report()
+                if report['status'] == 'unknown':
+                    print(p['name'] + ': autenticação confirmada; aguardando o primeiro estado completo.')
+                else:
+                    print(p['name'] + ': leitura recebida — ' + report['status'])
+            elif p.get('kind') == 'flashforge':
+                try:
+                    report = flashforge_report(p)
+                    connected += 1
+                    print(p['name'] + ': leitura recebida — ' + report['status'])
+                except Exception as error:
+                    print(p['name'] + ': ' + explain_error(error))
+        print(str(connected) + ' de ' + str(len(printers)) + ' impressoras responderam.')
+        if not connected:
+            print('Nenhuma máquina respondeu. Revise os dados antes de iniciar o monitoramento.')
+        elif connected < len(printers):
+            print('Conexão parcial. As máquinas sem resposta precisam de revisão ou podem estar desligadas.')
+        return connected > 0
+    finally:
+        for monitor in monitors.values():
+            monitor.close()
+
+
+def run(config, base):
+    monitors = make_monitors(config, base)
+    printers = config.get('printers', [])
     interval = max(15, min(120, int(config.get('interval_seconds', 20))))
     print('Monitoramento iniciado. Mantenha este computador ligado. Ctrl+C para encerrar.')
     try:
@@ -220,16 +327,11 @@ def run(config, base):
                     except Exception:
                         report = blank_report(p, 'offline', 'Sem resposta na rede local')
                 reports.append(report)
-            request = Request(site + '/api/bridge/report', data=json.dumps(reports).encode(),
-                              headers={'Content-Type': 'application/json',
-                                       'OAI-Sites-Authorization': 'Bearer ' + config['site_token'],
-                                       'X-Giacometi-Bridge': config['bridge_token']}, method='POST')
             try:
-                with urlopen(request, timeout=15) as response:
-                    if response.status == 200:
-                        print(time.strftime('%H:%M:%S') + ' · ' + ' | '.join(p['name'] + ': ' + r['status'] for p, r in zip(printers, reports)))
+                send_reports(config, reports)
+                print(time.strftime('%H:%M:%S') + ' · ' + ' | '.join(p['name'] + ': ' + r['status'] for p, r in zip(printers, reports)))
             except Exception as error:
-                print('Não foi possível atualizar o painel (' + type(error).__name__ + '). Verifique a conexão e a configuração.')
+                print('Não foi possível atualizar: ' + explain_error(error))
             time.sleep(interval)
     finally:
         for monitor in monitors.values():
@@ -240,6 +342,7 @@ def main():
     parser = argparse.ArgumentParser(description='Conector local Giacometi 3D')
     parser.add_argument('--config', default='giacometi_config.json')
     parser.add_argument('--setup', action='store_true')
+    parser.add_argument('--test', action='store_true')
     args = parser.parse_args()
     path = Path(args.config).resolve()
     if not path.exists():
@@ -247,6 +350,9 @@ def main():
     config = json.loads(path.read_text(encoding='utf-8'))
     if args.setup:
         setup(config, path)
+    elif args.test:
+        if not test_connections(config, path.parent):
+            raise SystemExit(1)
     else:
         run(config, path.parent)
 
@@ -257,4 +363,5 @@ if __name__ == '__main__':
     except KeyboardInterrupt:
         print('\nConector encerrado. O painel indicará ausência de atualização após 2 minutos.')
     except Exception as error:
-        print('Falha: ' + type(error).__name__ + '. Confira a configuração e consulte o guia no painel.')
+        print('Falha: ' + explain_error(error))
+        raise SystemExit(1)

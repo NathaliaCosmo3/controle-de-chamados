@@ -31,9 +31,13 @@ Interface em React/Vinext. Dados por usuário autenticado em Cloudflare D1, com 
 
 Orçamentos guardam os dados da empresa e dos itens da emissão. Não se editam propostas já convertidas em vendas; use duplicação. Não se excluem rolos vinculados a propostas. Cancelar uma produção não devolve fisicamente material consumido; um ajuste de peso registra a correção real. Cópias JSON e CSV podem ser exportadas; não há importação automática nesta versão.
 
+## Aplicativo instalável e dados online
+
+O botão **Instalar aplicativo** disponibiliza a instalação pelo navegador no Windows, Android e iPhone/iPad. O app tem ícone e abre em janela própria. Registros continuam no banco online da conta e exigem internet; o service worker não armazena respostas de APIs nem dados comerciais. Sem rede, uma tela informa a necessidade de reconectar. A instalação no aparelho precisa ser concluída pelo usuário no navegador.
+
 ## Impressoras
 
-Painel preparado para Bambu Lab A1, A1 mini e Flashforge Creator 5. Enquanto não há leitura, o status é manual. Na aba Impressoras, baixe o programa e gere a configuração privada. Um computador na rede das impressoras deve rodar o conector Python. São necessários IP local, número de série e código de acesso LAN/check code; na Bambu, um certificado autorizado e fixado durante a configuração. A conexão depende de firmware e configuração LAN. O adaptador Flashforge é experimental e segue a interface local `/detail` utilizada por implementações abertas.
+Painel preparado para Bambu Lab A1, A1 mini e Flashforge Creator 5. Enquanto não há leitura, o status é manual. Na aba Impressoras, baixe o pacote Windows, extraia-o e gere a configuração privada. Coloque o JSON junto de `CONECTAR.cmd` e execute esse iniciador. A opção 1 configura o acesso; a opção 2 testa e inicia o monitoramento. O iniciador usa Python 3.10+ e um ambiente isolado na pasta. O modo `--test` confirma o acesso ao painel e a resposta real das máquinas sem criar leituras fictícias. Um computador na rede das impressoras deve rodar o conector Python. São necessários IP local, número de série e código de acesso LAN/check code; na Bambu, um certificado autorizado e fixado durante a configuração. A conexão depende de firmware e configuração LAN. O adaptador Flashforge é experimental e segue a interface local `/detail` utilizada por implementações abertas.
 
 O conector só lê status: não inicia, pausa, cancela ou limpa a mesa. Concluída significa aguardar retirada; ociosa não garante mesa fisicamente livre. Ausência de leitura recente nunca vira disponibilidade. O painel invalida leituras após 2 minutos. O consumo de filamento continua vinculado à ação de produção da venda.
 
@@ -53,3 +57,5 @@ Referências de integração:
 - `npm run build`
 
 Banco: esquema em `db/schema.ts`, migrações em `drizzle/`. O arquivo `.openai/hosting.json` configura a publicação. As variáveis `SITE_BRIDGE_TOKEN` (secreta) e `SITE_PUBLIC_ORIGIN` permitem gerar configurações do conector para o proprietário autenticado.
+
+O ZIP público é reproduzível por `python scripts/package-connector.py` e contém apenas três arquivos de programa/orientação. Configurações privadas nunca entram no pacote. O envio ao painel rejeita redirecionamentos e exige confirmação JSON para não confundir uma página de login com telemetria recebida.
