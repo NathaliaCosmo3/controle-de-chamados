@@ -1,0 +1,25 @@
+import assert from 'node:assert/strict';
+import { initialState,applyAction,calculate,quoteTotal,paid,today } from '../lib/business.ts';
+let s=initialState();
+s=applyAction(s,{type:'spool.create',value:{name:'PLA preto',material:'PLA',brand:'Teste',color:'Preto',hex:'#202020',capacity:1000,remaining:1000,priceCents:10000,count:2}});
+assert.equal(s.spools.length,2);assert.equal(s.movements.length,2);
+const first=s.spools[0].id,second=s.spools[1].id;
+const calc=calculate(s,{description:'Peça de teste',quantity:2,materials:[{spoolId:first,grams:50},{spoolId:second,grams:10}],hours:2,watts:100,tariff:1,machineRate:3,laborHours:.5,laborRate:20,extras:5,loss:0,margin:30,fees:10});
+assert.equal(calc.grams,120);assert.equal(calc.kwh,.2);assert.equal(calc.material,1200);assert.equal(calc.energy,20);assert.equal(calc.machine,600);assert.equal(calc.labor,1000);assert.equal(calc.cost,3320);assert.equal(calc.unit,2767);assert.equal(calc.total,5534);assert.equal(calc.profit,1661);
+assert.throws(()=>calculate(s,{description:'x',quantity:1,materials:[{spoolId:first,grams:10}],hours:0,watts:0,tariff:0,machineRate:0,laborHours:0,laborRate:0,extras:0,loss:0,margin:70,fees:30}));
+const q={id:'q-test',number:'novo',client:'Cliente teste',contact:'',document:'',address:'',date:today(),validUntil:today(),delivery:'5 dias',terms:'Pix',notes:'',items:[calc.item],shippingCents:1000,discountCents:500,status:'draft',company:s.settings};
+s=applyAction(s,{type:'quote.save',value:q});assert.equal(quoteTotal(s.quotes[0]),6034);assert.equal(s.spools[0].remaining,1000);
+s=applyAction(s,{type:'quote.approve',id:q.id});assert.equal(s.sales.length,1);assert.equal(s.spools[0].remaining,1000);assert.throws(()=>applyAction(s,{type:'quote.approve',id:q.id}));
+const sale=s.sales[0].id;
+s=applyAction(s,{type:'sale.status',value:{id:sale,status:'producing'}});assert.equal(s.spools[0].remaining,900);assert.equal(s.spools[1].remaining,980);
+const n=s.movements.length;s=applyAction(s,{type:'sale.status',value:{id:sale,status:'ready'}});s=applyAction(s,{type:'sale.status',value:{id:sale,status:'producing'}});assert.equal(s.movements.length,n);assert.equal(s.spools[0].remaining,900);
+s=applyAction(s,{type:'sale.payment',value:{id:sale,date:today(),cents:2000,method:'Pix'}});assert.equal(paid(s.sales[0]),2000);
+assert.throws(()=>applyAction(s,{type:'sale.payment',value:{id:sale,date:today(),cents:5000,method:'Pix'}}));assert.throws(()=>applyAction(s,{type:'sale.status',value:{id:sale,status:'cancelled'}}));
+s=applyAction(s,{type:'sale.payment',value:{id:sale,date:today(),cents:-2000,method:'Reembolso'}});s=applyAction(s,{type:'sale.status',value:{id:sale,status:'cancelled'}});assert.equal(s.spools[0].remaining,900);assert.equal(paid(s.sales[0]),0);
+assert.throws(()=>applyAction(s,{type:'spool.delete',id:first}));assert.throws(()=>applyAction(s,{type:'quote.delete',id:q.id}));
+assert.throws(()=>applyAction(s,{type:'spool.adjust',value:{id:first,remaining:1001,reason:'Inválido'}}));
+let scarce=initialState();scarce=applyAction(scarce,{type:'spool.create',value:{name:'Pouco',material:'PLA',brand:'',color:'Preto',hex:'#000000',capacity:1000,remaining:5,priceCents:10000,count:1}});const scarceId=scarce.spools[0].id;
+scarce=applyAction(scarce,{type:'quote.save',value:{...q,id:'scarce',items:[{...calc.item,materials:[{spoolId:scarceId,grams:10}]}]}});scarce=applyAction(scarce,{type:'quote.approve',id:'scarce'});assert.throws(()=>applyAction(scarce,{type:'sale.status',value:{id:scarce.sales[0].id,status:'producing'}}));assert.equal(scarce.spools[0].remaining,5);assert.equal(scarce.sales[0].consumed,false);
+console.log('PASS: cálculo de custo e margem, múltiplos rolos, orçamento, aprovação, baixa única e atômica, pagamentos, reembolso e preservação de histórico.');
+
+const measured=calculate(s,{description:'Energia medida',quantity:1,materials:[{spoolId:first,grams:10}],hours:10,watts:1000,energyKwh:.5,tariff:2,machineRate:0,laborHours:0,laborRate:0,extras:0,loss:0,margin:0,fees:0});assert.equal(measured.kwh,.5);assert.equal(measured.energy,100);assert.equal(measured.grams/1000,.01);console.log('PASS: kWh medidos substituem potência × horas, e consumo em kg.');
